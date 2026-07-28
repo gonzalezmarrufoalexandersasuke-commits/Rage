@@ -1,0 +1,344 @@
+-- ==============================================================================
+-- SCRIPT DE LA ENTIDAD: RAGE (Basado en B-35)
+-- ==============================================================================
+local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+
+-- CONFIGURACIÓN PRINCIPAL
+local TEXTURA_ID = "rbxassetid://127288180300962" -- Textura actualizada para Rage
+local TAMANO_ENTIDAD = Vector3.new(14, 14, 0.2)
+local VELOCIDAD_SUPERSONICA = 650 -- Velocidad extrema para las 25 pasadas
+local PASO_TIEMPO = 0.008
+
+-- IDs DE SONIDO ACTUALIZADAS
+local AUDIO_ADVERTENCIA = "rbxassetid://130563172782113"
+local AUDIO_MOVIMIENTO_A = "rbxassetid://134020218579308"
+local AUDIO_MOVIMIENTO_B = "rbxassetid://9126160908"
+
+local currentRooms = workspace:FindFirstChild("CurrentRooms")
+if not currentRooms then
+    error("¡Error crítico! No se encontró 'CurrentRooms'.")
+end
+
+-- Limpieza previa si ya existía la entidad
+local entidadPrevia = workspace:FindFirstChild("Rage")
+if entidadPrevia then entidadPrevia:Destroy() end
+
+-- SPAWN INTACTO (Respetando la posición original de las salas iniciales)
+local sala1 = currentRooms:FindFirstChild("0") or currentRooms:FindFirstChild("1")
+local puertaSpawn = sala1 and (sala1:FindFirstChild("Door") or sala1:FindFirstChild("DoorPlatform"))
+if puertaSpawn and puertaSpawn:IsA("Model") then
+    puertaSpawn = puertaSpawn.PrimaryPart or puertaSpawn:FindFirstChild("Door") or puertaSpawn:FindFirstChildOfClass("BasePart")
+end
+local posicionSpawn = puertaSpawn and puertaSpawn.CFrame or CFrame.new(0, 5, 0)
+
+-- NÚCLEO DE LA ENTIDAD "RAGE"
+local entidad = Instance.new("Part")
+entidad.Name = "Rage"
+entidad.Size = TAMANO_ENTIDAD
+entidad.Transparency = 1
+entidad.Anchored = true
+entidad.CanCollide = false
+entidad.CFrame = posicionSpawn * CFrame.new(0, 3, 0)
+entidad.Parent = workspace
+
+-- TEXTURAS DE LA ENTIDAD
+local decalFrente = Instance.new("Decal")
+decalFrente.Texture = TEXTURA_ID
+decalFrente.Face = Enum.NormalId.Front
+decalFrente.Parent = entidad
+
+local decalAtras = Instance.new("Decal")
+decalAtras.Texture = TEXTURA_ID
+decalAtras.Face = Enum.NormalId.Back
+decalAtras.Parent = entidad
+
+-- ILUMINACIÓN DINÁMICA (Naranja y Amarillo alrededor de Rage)
+local luzEntidad = Instance.new("PointLight")
+luzEntidad.Color = Color3.fromRGB(255, 140, 0) -- Naranja vibrante con matiz amarillo
+luzEntidad.Range = 40
+luzEntidad.Brightness = 10
+luzEntidad.Parent = entidad
+
+print("[CORE] Entidad Rage inicializada correctamente con iluminación dinámica.")
+
+local anguloGlitchY = 0
+local offsetGlitchVector = Vector3.new(0, 0, 0)
+
+local datosCompartidos = {
+    Entidad = entidad,
+    Angulo = 0,
+    Offset = Vector3.new(0, 0, 0)
+}
+
+-- EFECTO DE GLITCH VISUAL
+task.spawn(function()
+    while entidad and entidad.Parent do
+        task.wait(0.05)
+        if not entidad.Parent then break end; anguloGlitchY = -30
+        task.wait(0.08)
+        if not entidad.Parent then break end; anguloGlitchY = 45
+        task.wait(0.03)
+        if not entidad.Parent then break end; anguloGlitchY = -20
+        task.wait(0.07)
+        if not entidad.Parent then break end; anguloGlitchY = 40
+        datosCompartidos.Angulo = anguloGlitchY
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.02) do
+        if not entidad or not entidad.Parent then break end
+        offsetGlitchVector = Vector3.new(math.random(-3, 3), math.random(-3, 3), math.random(-3, 3))
+        datosCompartidos.Offset = offsetGlitchVector
+    end
+end)
+
+-- SISTEMA DE ESCANEO DE ARMARIOS (INTACTO)
+local function escanearSeguridadArmario(personaje)
+    if not personaje then return false end
+    if personaje:GetAttribute("Hidden") == true or personaje:GetAttribute("IsHidden") == true or personaje:GetAttribute("Hiding") == true then return true end
+    local jugador = Players:GetPlayerFromCharacter(personaje)
+    if jugador and (jugador:GetAttribute("Hidden") == true or jugador:GetAttribute("IsHidden") == true) then return true end
+    local ancestro = personaje.Parent
+    while ancestro and ancestro ~= workspace do
+        local nL = ancestro.Name:lower()
+        if nL:find("closet") or nL:find("wardrobe") or nL:find("bed") or nL:find("hide") or nL:find("armario") then return true end
+        ancestro = ancestro.Parent
+    end
+    if personaje:FindFirstChild("InCloset") or personaje:FindFirstChild("Escondido") or personaje:FindFirstChild("HidingIn") or personaje:FindFirstChild("Hiding") then return true end
+    local rootPart = personaje:FindFirstChild("HumanoidRootPart")
+    local upperTorso = personaje:FindFirstChild("UpperTorso") or personaje:FindFirstChild("Torso")
+    if upperTorso and rootPart and upperTorso.Transparency >= 0.9 and rootPart.Transparency >= 0.9 then return true end
+    if rootPart then
+        for _, sala in ipairs(currentRooms:GetChildren()) do
+            local assets = sala:FindFirstChild("Assets") or sala
+            for _, obj in ipairs(assets:GetChildren()) do
+                local n = obj.Name:lower()
+                if n:find("closet") or n:find("wardrobe") or n:find("bed") then
+                    local mainPart = obj.PrimaryPart or obj:FindFirstChild("Hitbox") or obj:FindFirstChild("Main")
+                    if mainPart and mainPart:IsA("BasePart") then
+                        if (rootPart.Position - mainPart.Position).Magnitude < 5 then return true end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- DETECCIÓN Y ELIMINACIÓN DE JUGADORES NO ESCONDIDOS
+task.spawn(function()
+    while task.wait(0.03) do
+        if not entidad or not entidad.Parent then break end
+        for _, jugador in ipairs(Players:GetPlayers()) do
+            local personaje = jugador.Character
+            if personaje and personaje:FindFirstChild("HumanoidRootPart") and personaje:FindFirstChildOfClass("Humanoid") then
+                local hum = personaje:FindFirstChildOfClass("Humanoid")
+                if hum.Health > 0 then
+                    if (entidad.Position - personaje.HumanoidRootPart.Position).Magnitude < 25 then
+                        if not escanearSeguridadArmario(personaje) then
+                            jugador:SetAttribute("AsesinadoPorRage", true)
+                            hum.Health = 0
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- SISTEMA DE PARTÍCULAS MASIVAS DE ESTELA
+local function generarParticulasGlitchEnSala(sala)
+    if not sala or not entidad or not entidad.Parent then return end
+    local centroSala = sala:FindFirstChild("RoomStart") or sala:FindFirstChild("Floor") or sala:FindFirstChild("PrimaryPart")
+    if not centroSala or not centroSala:IsA("BasePart") then return end
+    
+    for i = 1, 15 do
+        local offsetAleatorio = Vector3.new(math.random(-25, 25), math.random(0, 10), math.random(-25, 25))
+        local contenedorParticulas = Instance.new("Part")
+        contenedorParticulas.Size = Vector3.new(1, 1, 1)
+        contenedorParticulas.Transparency = 1
+        contenedorParticulas.Anchored = true
+        contenedorParticulas.CanCollide = false
+        contenedorParticulas.Position = centroSala.Position + offsetAleatorio
+        contenedorParticulas.Parent = workspace
+        CollectionService:AddTag(contenedorParticulas, "BasuraEstela")
+        
+        local emisorNaranja = Instance.new("ParticleEmitter")
+        emisorNaranja.Texture = "rbxassetid://6079375253"
+        emisorNaranja.Color = ColorSequence.new(Color3.fromRGB(255, 120, 0))
+        emisorNaranja.Size = NumberSequence.new({NumberKeypoint.new(0, 0.5), NumberKeypoint.new(1, 0)})
+        emisorNaranja.Rate = 400
+        emisorNaranja.Speed = NumberRange.new(10, 30)
+        emisorNaranja.Lifetime = NumberRange.new(0.4, 1.0)
+        emisorNaranja.SpreadAngle = Vector2.new(360, 360)
+        emisorNaranja.Parent = contenedorParticulas
+        
+        task.delay(0.3, function()
+            if emisorNaranja then emisorNaranja.Enabled = false end
+            task.wait(1.5)
+            if contenedorParticulas then contenedorParticulas:Destroy() end
+        end)
+    end
+end
+
+-- TEMBLOR DE CÁMARA PARA LOS JUGADORES CERCANOS
+RunService.RenderStepped:Connect(function()
+    if not entidad or not entidad.Parent then return end
+    local localPlayer = Players.LocalPlayer
+    local personaje = localPlayer.Character
+    if personaje and personaje:FindFirstChild("HumanoidRootPart") then
+        local camara = workspace.CurrentCamera
+        local distancia = (entidad.Position - personaje.HumanoidRootPart.Position).Magnitude
+        if distancia < 180 then
+            local fuerza = math.clamp((180 - distancia) / 40, 0.3, 2.0)
+            local offsetCamara = Vector3.new(math.random(-40, 40) * 0.008 * fuerza, math.random(-40, 40) * 0.008 * fuerza, 0)
+            camara.CFrame = camara:GetRenderCFrame() * CFrame.new(offsetCamara)
+        end
+    end
+end)
+
+-- FUNCIÓN PARA APAGAR LUCES DE LAS HABITACIONES
+local function romperLucesDeHabitaciones()
+    for _, sala in ipairs(currentRooms:GetChildren()) do
+        if tonumber(sala.Name) then
+            for _, objeto in ipairs(sala:GetDescendants()) do
+                if objeto:IsA("Light") or objeto:IsA("PointLight") or objeto:IsA("SpotLight") or objeto:IsA("SurfaceLight") then
+                    objeto.Enabled = false
+                elseif objeto:IsA("BasePart") and (objeto.Name:lower():find("light") or objeto.Name:lower():find("glass") or objeto:IsA("Focus")) then
+                    objeto.Material = Enum.Material.Glass
+                    objeto.Color = Color3.fromRGB(20, 20, 20)
+                end
+            end
+        end
+    end
+end
+
+-- SECUENCIA DE AUDIO, PASADAS SUPERSÓNICAS Y MOVIMIENTO ENTRE HABITACIONES
+task.spawn(function()
+    local contenedorAudio = workspace.CurrentCamera
+
+    -- 1. ADVERTENCIA INICIAL: Sonido normal y copia desfasada a 1.5 segundos (efecto luces parpadeantes)
+    local sonidoAdv1 = Instance.new("Sound")
+    sonidoAdv1.SoundId = AUDIO_ADVERTENCIA
+    sonidoAdv1.Volume = 3.5
+    sonidoAdv1.Parent = contenedorAudio
+    sonidoAdv1:Play()
+
+    task.wait(1.5)
+
+    local sonidoAdv2 = Instance.new("Sound")
+    sonidoAdv2.SoundId = AUDIO_ADVERTENCIA
+    sonidoAdv2.Volume = 3.5
+    sonidoAdv2.Parent = contenedorAudio
+    sonidoAdv2:Play()
+
+    task.wait(2.0)
+
+    -- 2. SONIDOS DE MOVIMIENTO RÁPIDO EN BUCLE (LOOP)
+    local soundA = Instance.new("Sound")
+    soundA.SoundId = AUDIO_MOVIMIENTO_A
+    soundA.Volume = 3
+    soundA.PlaybackSpeed = 1.6 -- Reproducción rápida
+    soundA.Looped = true
+    soundA.Parent = contenedorAudio
+    soundA:Play()
+
+    local soundB = Instance.new("Sound")
+    soundB.SoundId = AUDIO_MOVIMIENTO_B
+    soundB.Volume = 3
+    soundB.PlaybackSpeed = 1.6 -- Reproducción rápida
+    soundB.Looped = true
+    soundB.Parent = contenedorAudio
+    soundB:Play()
+
+    -- 3. MOVIMIENTO ENTRE HABITACIONES (25 PASADAS SUPERSÓNICAS SIN TRABARSE)
+    for pasada = 1, 25 do
+        if not entidad or not entidad.Parent then break end
+
+        local function moverFisicamenteHacia(posicionDestino)
+            local destinoAjustado = posicionDestino + Vector3.new(0, 3, 0)
+            while entidad and entidad.Parent do
+                local posicionActual = entidad.Position
+                local vectorDireccion = destinoAjustado - posicionActual
+                local distanciaRestante = vectorDireccion.Magnitude
+                local avancePorFotograma = VELOCIDAD_SUPERSONICA * PASO_TIEMPO
+                
+                if distanciaRestante <= math.max(avancePorFotograma, 4.0) then break end
+                
+                local direccionNormalizada = vectorDireccion.Unit
+                local nuevaPosicion = posicionActual + (direccionNormalizada * avancePorFotograma)
+                
+                entidad.CFrame = CFrame.lookAt(nuevaPosicion, nuevaPosicion + direccionNormalizada)
+                                 * CFrame.Angles(0, math.rad(datosCompartidos.Angulo), 0)
+                                 * CFrame.new(datosCompartidos.Offset)
+                
+                task.wait(PASO_TIEMPO)
+            end
+        end
+
+        local salas = {}
+        for _, obj in ipairs(currentRooms:GetChildren()) do
+            if tonumber(obj.Name) then table.insert(salas, obj) end
+        end
+        
+        -- Alternar dirección en cada pasada (ida y vuelta fluida)
+        if pasada % 2 == 1 then
+            table.sort(salas, function(a, b) return tonumber(a.Name) < tonumber(b.Name) end)
+        else
+            table.sort(salas, function(a, b) return tonumber(a.Name) > tonumber(b.Name) end)
+        end
+        
+        for _, sala in ipairs(salas) do
+            if not entidad or not entidad.Parent then break end
+            
+            generarParticulasGlitchEnSala(sala)
+            
+            local rutaInterna = sala:FindFirstChild("Waypoints") or sala:FindFirstChild("Nodes") or sala:FindFirstChild("Path") or sala:FindFirstChild("Ruta")
+            local nodosExistentes = {}
+            
+            if rutaInterna then
+                for _, nodo in ipairs(rutaInterna:GetChildren()) do 
+                    if nodo:IsA("BasePart") then table.insert(nodosExistentes, nodo) end 
+                end
+                
+                table.sort(nodosExistentes, function(a, b)
+                    local distA = (entidad.Position - a.Position).Magnitude
+                    local distB = (entidad.Position - b.Position).Magnitude
+                    if pasada % 2 == 1 then return distA < distB else return distA > distB end
+                end)
+            end
+            
+            if #nodosExistentes > 0 then
+                for _, nodo in ipairs(nodosExistentes) do 
+                    moverFisicamenteHacia(nodo.Position) 
+                end
+            else
+                local centroSala = sala:FindFirstChild("RoomStart") or sala:FindFirstChild("Floor") or sala:FindFirstChild("PrimaryPart")
+                if centroSala and centroSala:IsA("BasePart") then moverFisicamenteHacia(centroSala.Position) end
+            end
+            
+            local nodoPuerta = sala:FindFirstChild("Door") or sala:FindFirstChild("DoorPlatform")
+            if nodoPuerta then
+                if nodoPuerta:IsA("Model") then nodoPuerta = nodoPuerta.PrimaryPart or nodoPuerta:FindFirstChild("Door") or nodoPuerta:FindFirstChildOfClass("BasePart") end
+                if nodoPuerta then moverFisicamenteHacia(nodoPuerta.Position) end
+            end
+        end
+        
+        task.wait(0.05)
+    end
+
+    -- APAGAR LUCES AL FINALIZAR LAS PASADAS
+    romperLucesDeHabitaciones()
+
+    -- LIMPIEZA DE AUDIO Y DESTRUCCIÓN DE LA ENTIDAD
+    if soundA then soundA:Destroy() end
+    if soundB then soundB:Destroy() end
+    if sonidoAdv1 then sonidoAdv1:Destroy() end
+    if sonidoAdv2 then sonidoAdv2:Destroy() end
+    if entidad then entidad:Destroy() end
+
+    print("[SISTEMA] Rage completó sus 25 pasadas supersónicas y desapareció.")
+end)
